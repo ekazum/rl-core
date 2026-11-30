@@ -18,6 +18,9 @@ Reinforcement learning parts for threaded training pipelines, built on
 - **DQN training**: `DQNLearner` runs the Double DQN loop (optional SMDP durations), the learning-rate schedule,
   target syncs and checkpoint cadences; the project supplies the optimizer and two hooks that turn a drawn batch
   into a `DQNBatch` and a target request.
+- **Options**: `OptionRunner` runs one frozen sub-policy (`FrozenPolicy`) per row until it stops, in a project
+  environment that meets `OptionEnvironmentProtocol`; `OptionReturn` holds what each call earned. `DQNLearner` trains
+  on such calls with `rewards_discounted` and masks invalid next actions with `DQNBatch.next_invalid`.
 - **DDPG training**: `DDPGLearner` is the abstract critic loop: the optimizer step, the soft target update,
   priorities, a linear learning-rate schedule, snapshots and the `max_updates` stop, with an optional actor step
   that back-propagates −Q through the frozen critic. The project subclasses it with the critic's forward and
@@ -31,21 +34,21 @@ Reinforcement learning parts for threaded training pipelines, built on
 - **Actor feeding**: `RowSampler` gives every row of a table once per pass in a new random order per pass, with a
   snapshot for resume; `ActorFeeder` is the thread that cuts its order into batches of row ids for the actor threads,
   with an optional row cap and a pace tied to the learner's update count.
-- **Protocols**: `FeederTelemetryProtocol`, `LearnerTelemetryProtocol`, `ReplayBufferProtocol`,
-  `ReplayTelemetryProtocol`, `RowCodecProtocol`, `SnapshotStoreProtocol`.
+- **Protocols**: `FeederTelemetryProtocol`, `LearnerTelemetryProtocol`, `OptionEnvironmentProtocol`,
+  `ReplayBufferProtocol`, `ReplayTelemetryProtocol`, `RowCodecProtocol`, `SnapshotStoreProtocol`.
 
 `AGENTS.md` lists the signatures, the assembly order and the rules to keep.
 
 ## Install
 
 ```bash
-pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.13.1"
+pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.14.0"
 ```
 
 ## Examples
 
 ```bash
-pip install "rl-core[examples] @ git+https://github.com/ekazum/rl-core.git@v0.13.1"
+pip install "rl-core[examples] @ git+https://github.com/ekazum/rl-core.git@v0.14.0"
 python examples/cartpole_ppo/train.py
 python examples/cartpole_dqn/train.py
 ```

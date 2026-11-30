@@ -12,9 +12,12 @@ from .dqn_learner import DQNLearner
 from .eval_config import EvalConfig
 from .eval_store import EvalStore
 from .eval_task import EvalTask
+from .frozen_policy import FrozenPolicy
 from .gradient_exchange import GradientExchange
 from .events import (CheckpointEvent, CheckpointRequest, DrawEvent, LatestRequest,
                      OverwriteEvent)
+from .option_return import OptionReturn
+from .option_runner import OptionRunner
 from .ppo.checkpoint_manager import PPOCheckpointManager
 from .ppo.network import MASKED_LOGIT, PPOPolicyNetwork
 from .ppo.rollout_batch import PPORolloutBatch
@@ -22,7 +25,8 @@ from .ppo.trainer import PPOTrainer
 from .ppo.update_worker import PPOUpdateWorker
 from .prioritized_replay_buffer import PrioritizedReplayBuffer
 from .priority_updater import PriorityUpdater
-from .protocols import (FeederTelemetryProtocol, LearnerTelemetryProtocol, ReplayBufferProtocol,
+from .protocols import (FeederTelemetryProtocol, LearnerTelemetryProtocol,
+                        OptionEnvironmentProtocol, ReplayBufferProtocol,
                         ReplayTelemetryProtocol, RowCodecProtocol, SnapshotStoreProtocol)
 from .q_net_request import QNetRequest
 from .q_network_worker import QNetworkWorker
@@ -38,13 +42,15 @@ from .sync_request import SyncRequest
 from .target_request import TargetRequest
 from .test_task import TestTask
 
-__version__ = "0.13.1"
+__version__ = "0.14.0"
 
 __all__ = [
     "ActorFeeder", "CheckpointEvent", "CheckpointRequest", "CheckpointState", "CheckpointWriter",
     "ColumnStore", "CriticStep", "DDPGLearner", "DenseCodec", "DQNBatch", "DQNLearner", "DrawEvent",
-    "EvalConfig", "EvalStore", "EvalTask", "FeederTelemetryProtocol", "GradientExchange",
+    "EvalConfig", "EvalStore", "EvalTask", "FeederTelemetryProtocol", "FrozenPolicy",
+    "GradientExchange",
     "LatestRequest", "LearnerTelemetryProtocol", "MASKED_LOGIT",
+    "OptionEnvironmentProtocol", "OptionReturn", "OptionRunner",
     "OverwriteEvent", "PPOCheckpointManager", "PPOPolicyNetwork", "PPORolloutBatch",
     "PPOTrainer", "PPOUpdateWorker", "PrioritizedReplayBuffer", "PriorityUpdater", "QNetRequest",
     "QNetworkWorker", "QTargetWorker", "ReplayBufferProtocol", "ReplayReader",

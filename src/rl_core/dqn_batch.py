@@ -17,3 +17,4 @@ class DQNBatch(NamedTuple):
     is_weights: torch.Tensor    # (B,)   float32
     indices: np.ndarray         # (B,)   int64, for the priority update
     durations: torch.Tensor | None = None   # (B,) float32 τ for an SMDP; None = one step
+    next_invalid: torch.Tensor | None = None   # (B, A) bool, True = invalid in s'; None = all valid

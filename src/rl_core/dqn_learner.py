@@ -16,10 +16,13 @@ buffer), ``clip_next_q`` (bound the target values) and ``on_step``
 
 Step::
 
-    next_action = argmax_a q_online(s')[a]
+    next_action = argmax_a q_online(s')[a]                  (over the valid a, with next_invalid)
     next_q      = q_target(s')[next_action]                 (optionally clipped)
     target      = γ^(τ-1) · (r + γ · next_q · 1[¬done])     (τ ≡ 1 without durations)
     loss        = mean(IS_weight · Huber(q_online(s)[a], target))
+
+With ``rewards_discounted`` the reward already carries its own discount, as the
+return of an option does, and ``target = r + γ^τ · next_q · 1[¬done]``.
 
 Only ``optimizer.step()`` and the weight clones take ``network_lock``; forward
 and backward run without it, as do the ``QNetworkWorker`` reads.
@@ -88,6 +91,7 @@ class DQNLearner:
         release: Callable[[Any], None] | None = None,
         clip_next_q: Callable[[torch.Tensor], torch.Tensor] | None = None,
         on_step: Callable[[dict], None] | None = None,
+        rewards_discounted: bool = False,
     ) -> None:
         """Bind the network, optimizer, queues, hooks and cadences.
 
@@ -95,7 +99,8 @@ class DQNLearner:
         ``"linear"`` (``lr_init`` → ``lr_min`` over ``max_updates``), floored at
         ``lr_min``. ``checkpoint_every`` / ``latest_every`` of 0, or no
         ``write_queue``, turn snapshots / latest checkpoints off; ``state_builder``
-        assembles the latest-checkpoint state.
+        assembles the latest-checkpoint state. ``rewards_discounted``: a reward
+        is already discounted over its own duration (``OptionReturn.discounted``).
         """
         if lr_schedule not in ("exponential", "linear"):
             raise ValueError(f"lr_schedule must be exponential or linear; got {lr_schedule!r}")
@@ -130,6 +135,7 @@ class DQNLearner:
         self._release = release
         self._clip_next_q = clip_next_q
         self._on_step = on_step
+        self._rewards_discounted = bool(rewards_discounted)
         self._device = next(q_online.parameters()).device
 
         self._update_count: int = 0
@@ -196,7 +202,11 @@ class DQNLearner:
         q_taken = q_values.gather(1, b.actions.unsqueeze(1)).squeeze(1)       # (B,)
 
         with torch.no_grad():
-            next_actions = self._q_online(b.next_states).argmax(dim=1)        # (B,)
+            next_q_online = self._q_online(b.next_states)                     # (B, A)
+            if b.next_invalid is not None:
+                # A row without a valid action must be done: its choice is not used.
+                next_q_online = next_q_online.masked_fill(b.next_invalid, float("-inf"))
+            next_actions = next_q_online.argmax(dim=1)                        # (B,)
             logger.debug("learner step: online forwards")
             next_q_target = target_future.result()                            # (B, A)
             logger.debug("learner step: target ready")
@@ -207,6 +217,8 @@ class DQNLearner:
             gamma = self._gamma
             if b.durations is None:
                 target = b.rewards + gamma * next_state_value
+            elif self._rewards_discounted:
+                target = b.rewards + torch.pow(gamma, b.durations) * next_state_value
             else:
                 # SMDP: reward discounted by γ^(τ-1), successor by γ^τ.
                 target = torch.pow(gamma, b.durations - 1.0) * (

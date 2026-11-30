@@ -4,7 +4,7 @@ rl-core gives the threads and data types of a reinforcement learning training pi
 writing its environment loop and the few objects named in the protocols below, then wiring rl-core's parts with
 queues and one shared `threading.Event`.
 
-Install: `pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.13.1"` (pulls `ai-runtime` 0.4.2 with its
+Install: `pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.14.0"` (pulls `ai-runtime` 0.4.2 with its
 config extra, numpy, torch). Everything below is importable from the top level: `from rl_core import ...`.
 
 ## What rl-core provides, what the project writes
@@ -15,6 +15,7 @@ config extra, numpy, torch). Everything below is importable from the top level: 
 | Prioritized replay | `PrioritizedReplayBuffer`, `ColumnStore`, `DenseCodec`, `SumTree`, `ReplayWriter`, `ReplayReader`, `PriorityUpdater`, `StatsProcessor` | the batch type (with `num_rows`), a codec meeting `RowCodecProtocol` or a `DenseCodec` spec, a telemetry sink meeting `ReplayTelemetryProtocol`, the learner |
 | Value-network inference | `QNetworkWorker`, `QNetRequest`, `QTargetWorker`, `TargetRequest`, `SyncRequest` | the network (any `nn.Module` mapping `(B, D)` to `(B, A)`), the actors that send requests |
 | DQN training | `DQNLearner` (Double DQN loop, LR schedule, sync and checkpoint cadences), `DQNBatch` | the optimizer, the `prepare` and `make_target_request` hooks, a telemetry sink meeting `LearnerTelemetryProtocol` |
+| Options | `OptionRunner`, `FrozenPolicy`, `OptionReturn` | the networks, an environment meeting `OptionEnvironmentProtocol` |
 | DDPG training | `DDPGLearner` (abstract critic loop: step, soft target update, LR schedules, snapshot cadence, `max_updates` stop; optional actor step through the frozen critic), `CriticStep`, `GradientExchange` (gradient averaging between one learner per critic copy) | the subclass's `_critic_backward` (forward and backward, returns a `CriticStep`), `_actor_backward` with an actor, optional `_release`, `_on_step`, `_snapshot_state`; the two critics and the optimizers |
 | Checkpoints | `CheckpointWriter`, `CheckpointRequest`, `LatestRequest`, `CheckpointState` | a store meeting `SnapshotStoreProtocol` |
 | Stats events | `DrawEvent`, `OverwriteEvent`, `CheckpointEvent` | the buffer emits the first two |
@@ -90,13 +91,37 @@ DQNLearner(q_online, optimizer, batch_queue, target_queue, priority_queue, write
            push_per_update_ratio=0.0, layout_dims=None, state_builder=None,
            release=None,          # (queued item) -> None, after every batch
            clip_next_q=None,      # (B,) target values -> bounded values
-           on_step=None)          # (dict: update, loss, td_error, q_values, q_taken, target, next_q_value, dones, lr)
-DQNBatch(states, next_states, actions, rewards, dones, is_weights, indices, durations=None)
+           on_step=None,          # (dict: update, loss, td_error, q_values, q_taken, target, next_q_value, dones, lr)
+           rewards_discounted=False)   # rewards already discounted over their duration (OptionReturn.discounted)
+DQNBatch(states, next_states, actions, rewards, dones, is_weights, indices, durations=None, next_invalid=None)
 learner.get_state() / learner.load_state(state)   # optimizer + update counters, for resume
 ```
 
-`durations` gives SMDP targets `γ^(τ-1) · (r + γ · next_q)`; without it the target is one-step. The settings are
-the project's values; rl-core has no config file.
+`durations` gives SMDP targets `γ^(τ-1) · (r + γ · next_q)`; without it the target is one-step. With
+`rewards_discounted` it is `r + γ^τ · next_q`. `next_invalid` `(B, A)`, True = invalid, keeps invalid actions out of
+the argmax over `s'`; a row with no valid action must be done. The settings are the project's values; rl-core has no
+config file.
+
+## Options
+
+```python
+class OptionEnvironmentProtocol[StateT](Protocol):      # rows: ascending row numbers of the state
+    def stop_index(self, option: int) -> int: ...
+    def observe(self, state, rows) -> np.ndarray: ...             # (n, D)
+    def invalid(self, state, rows, option) -> np.ndarray: ...     # (n, A) bool, True = invalid
+    def step(self, state, rows, actions) -> tuple[np.ndarray, np.ndarray, np.ndarray]: ...
+                                                                  # rewards, ticks, ended; in place
+FrozenPolicy(network, device)
+FrozenPolicy.load(path, network, device, *, state_key="q_online_state_dict", dims=None, sha256=None)
+FrozenPolicy.file_hash(path) -> str
+policy.act(observations, invalid) -> (N,) actions
+OptionRunner(env, policies, gamma).run(state, rows, options) -> OptionReturn
+earned.discounted  .total  .ticks  .steps  .ended       # (N,) each, in the order of rows
+```
+
+A call is one transition of the agent above: store `discounted` as its reward and `ticks` as its duration, train with
+`rewards_discounted=True`, and log `total`. Stop is masked on a call's first step; a row with no valid primitive
+action hands back at once. A call that took no step has `ticks` 0: mask such a call instead of storing it.
 
 ## The DDPG critic learner
 
