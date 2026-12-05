@@ -62,6 +62,16 @@ class QTargetWorker:
         """``request.inputs`` as a tensor on ``q_target``'s device."""
         return torch.as_tensor(request.inputs).to(self._device, non_blocking=True)
 
+    def _values(self, request) -> torch.Tensor:
+        """``(B, A)`` target values of a forward request, on ``q_target``'s device.
+
+        A subclass may change some rows' values (e.g. an option's stops,
+        valued by its caller).
+        """
+        inputs = self._decode(request)
+        with torch.no_grad():
+            return self._q_target(inputs)
+
     def run(self) -> None:
         """Worker thread main loop: dispatch forward and sync requests.
 
@@ -91,9 +101,7 @@ class QTargetWorker:
                 n_syncs += 1
                 continue
             try:
-                inputs = self._decode(item)
-                with torch.no_grad():
-                    values = self._q_target(inputs)             # (B, A) on target device
+                values = self._values(item)                     # (B, A) on target device
                 item.response.set_result(values.to(self._learner_device))
             except BaseException as exc:
                 logger.exception(

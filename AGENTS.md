@@ -4,7 +4,7 @@ rl-core gives the threads and data types of a reinforcement learning training pi
 writing its environment loop and the few objects named in the protocols below, then wiring rl-core's parts with
 queues and one shared `threading.Event`.
 
-Install: `pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.14.0"` (pulls `ai-runtime` 0.4.2 with its
+Install: `pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.15.0"` (pulls `ai-runtime` 0.4.2 with its
 config extra, numpy, torch). Everything below is importable from the top level: `from rl_core import ...`.
 
 ## What rl-core provides, what the project writes
@@ -15,7 +15,7 @@ config extra, numpy, torch). Everything below is importable from the top level: 
 | Prioritized replay | `PrioritizedReplayBuffer`, `ColumnStore`, `DenseCodec`, `SumTree`, `ReplayWriter`, `ReplayReader`, `PriorityUpdater`, `StatsProcessor` | the batch type (with `num_rows`), a codec meeting `RowCodecProtocol` or a `DenseCodec` spec, a telemetry sink meeting `ReplayTelemetryProtocol`, the learner |
 | Value-network inference | `QNetworkWorker`, `QNetRequest`, `QTargetWorker`, `TargetRequest`, `SyncRequest` | the network (any `nn.Module` mapping `(B, D)` to `(B, A)`), the actors that send requests |
 | DQN training | `DQNLearner` (Double DQN loop, LR schedule, sync and checkpoint cadences), `DQNBatch` | the optimizer, the `prepare` and `make_target_request` hooks, a telemetry sink meeting `LearnerTelemetryProtocol` |
-| Options | `OptionRunner`, `FrozenPolicy`, `OptionReturn` | the networks, an environment meeting `OptionEnvironmentProtocol` |
+| Options | `OptionRunner`, `FrozenPolicy`, `OptionReturn`; for options that learn `LivePolicy`, `OptionTransitions`, `ParentValueRequest` | the networks, an environment meeting `OptionEnvironmentProtocol` (`LearningOptionEnvironmentProtocol` to record) |
 | DDPG training | `DDPGLearner` (abstract critic loop: step, soft target update, LR schedules, snapshot cadence, `max_updates` stop; optional actor step through the frozen critic), `CriticStep`, `GradientExchange` (gradient averaging between one learner per critic copy) | the subclass's `_critic_backward` (forward and backward, returns a `CriticStep`), `_actor_backward` with an actor, optional `_release`, `_on_step`, `_snapshot_state`; the two critics and the optimizers |
 | Checkpoints | `CheckpointWriter`, `CheckpointRequest`, `LatestRequest`, `CheckpointState` | a store meeting `SnapshotStoreProtocol` |
 | Stats events | `DrawEvent`, `OverwriteEvent`, `CheckpointEvent` | the buffer emits the first two |
@@ -95,6 +95,7 @@ DQNLearner(q_online, optimizer, batch_queue, target_queue, priority_queue, write
            rewards_discounted=False)   # rewards already discounted over their duration (OptionReturn.discounted)
 DQNBatch(states, next_states, actions, rewards, dones, is_weights, indices, durations=None, next_invalid=None)
 learner.get_state() / learner.load_state(state)   # optimizer + update counters, for resume
+# optional override: _snapshot_state_dict() -> dict   # what a snapshot writes; default a CPU copy of q_online
 ```
 
 `durations` gives SMDP targets `γ^(τ-1) · (r + γ · next_q)`; without it the target is one-step. With
@@ -114,14 +115,36 @@ class OptionEnvironmentProtocol[StateT](Protocol):      # rows: ascending row nu
 FrozenPolicy(network, device)
 FrozenPolicy.load(path, network, device, *, state_key="q_online_state_dict", dims=None, sha256=None)
 FrozenPolicy.file_hash(path) -> str
-policy.act(observations, invalid) -> (N,) actions
-OptionRunner(env, policies, gamma).run(state, rows, options) -> OptionReturn
+policy.act(observations, invalid) -> (N,) actions        # PolicyProtocol
+OptionRunner(env, policies, gamma, explore_weights=None).run(state, rows, options) -> OptionReturn
 earned.discounted  .total  .ticks  .steps  .ended       # (N,) each, in the order of rows
+
+# Options that learn
+class LearningOptionEnvironmentProtocol[StateT](OptionEnvironmentProtocol[StateT], Protocol):
+    def snapshot(self, state, rows): ...                          # what the project stores of a state
+    def parent_invalid(self, state, rows, option) -> np.ndarray: ...  # (n, A_parent) caller's mask at a stop
+LivePolicy(network_copy, device)                        # a FrozenPolicy whose weights refresh() replaces
+live.refresh(state_dict); live.refreshes
+record = OptionTransitions(num_options)
+runner.run(state, rows, options, epsilon=(N,), rng=Generator, record=record)
+record.take(option) -> [dict(snapshots, actions, rewards, ticks, next_snapshots, next_invalid, ended,
+                             hand_back, parent_invalid), ...]
+ParentValueRequest(inputs, response)                    # to the caller's QTargetWorker -> (B, A_parent)
 ```
 
 A call is one transition of the agent above: store `discounted` as its reward and `ticks` as its duration, train with
 `rewards_discounted=True`, and log `total`. Stop is masked on a call's first step; a row with no valid primitive
 action hands back at once. A call that took no step has `ticks` 0: mask such a call instead of storing it.
+
+To train the options with the agent that calls them, give each a `LivePolicy` over its own copy of the network and
+refresh it from the option's learner. With `epsilon` a row takes a random valid action (weighted by
+`explore_weights[option]`, uniform when none weighs) instead of the greedy one; stop is still masked on the first
+step. With `record`, every primitive step is recorded with the next state and mask (all False once the episode
+ended), and every stop, chosen or because no primitive action was left, as a hand-back with the caller's mask. A
+hand-back's target is the caller's best valid value of that state, undiscounted: store it with reward 0, duration
+0, not done, and have the option's target worker ask the caller's `QTargetWorker` with a `ParentValueRequest`.
+Recording needs an environment meeting `LearningOptionEnvironmentProtocol`; exploring and recording change neither
+the play of a greedy call nor its return.
 
 ## The DDPG critic learner
 

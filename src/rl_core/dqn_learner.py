@@ -60,6 +60,10 @@ class DQNLearner:
     _QUEUE_PUT_TIMEOUT: float = 0.5
     # Target-sync INFO log interval, in updates.
     _SYNC_LOG_INTERVAL: int = 1000
+    # Whether ``run`` stops at ``max_updates``. A subclass may learn on until
+    # shutdown (one learner of several, the run stopped by another);
+    # ``max_updates`` still drives a linear LR.
+    STOPS_AT_MAX_UPDATES: bool = True
 
     def __init__(
         self,
@@ -179,7 +183,7 @@ class DQNLearner:
             self._write_latest_checkpoint()
             self._maybe_write_snapshot()
 
-            if 0 < self._max_updates <= self._update_count:
+            if self._reached_limit():
                 logger.info("DQNLearner.run: max_updates=%d reached; stopping",
                             self._max_updates)
                 break
@@ -188,6 +192,10 @@ class DQNLearner:
         # A recoverable artefact even if the cadence never fired.
         self._write_final_checkpoint()
         self._shutdown_event.set()
+
+    def _reached_limit(self) -> bool:
+        """True once ``max_updates`` (when set) is reached and ``STOPS_AT_MAX_UPDATES``: ``run`` stops."""
+        return self.STOPS_AT_MAX_UPDATES and 0 < self._max_updates <= self._update_count
 
     def _step(self, raw) -> None:
         """One Double DQN update: target request first, online forwards, step."""
@@ -289,13 +297,19 @@ class DQNLearner:
             return
         if self._update_count < self._last_snapshot + self._checkpoint_every:
             return
-        with self._network_lock:
-            state_dict = {k: v.detach().cpu().clone()
-                          for k, v in self._q_online.state_dict().items()}
         self._write_queue.put(CheckpointRequest(
-            update=self._update_count, state_dict=state_dict, dims=self._layout_dims,
+            update=self._update_count, state_dict=self._snapshot_state_dict(),
+            dims=self._layout_dims,
         ))
         self._last_snapshot = self._update_count
+
+    def _snapshot_state_dict(self) -> dict:
+        """What a snapshot writes: a CPU clone of ``q_online``, taken under the network lock.
+
+        A subclass may add to it (other networks trained alongside).
+        """
+        with self._network_lock:
+            return {k: v.detach().cpu().clone() for k, v in self._q_online.state_dict().items()}
 
     def _write_latest_checkpoint(self) -> None:
         """Every ``latest_every`` updates, queue the ``state_builder`` state."""

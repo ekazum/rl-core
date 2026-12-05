@@ -16,8 +16,11 @@ from .frozen_policy import FrozenPolicy
 from .gradient_exchange import GradientExchange
 from .events import (CheckpointEvent, CheckpointRequest, DrawEvent, LatestRequest,
                      OverwriteEvent)
+from .live_policy import LivePolicy
 from .option_return import OptionReturn
 from .option_runner import OptionRunner
+from .option_transitions import OptionTransitions
+from .parent_value_request import ParentValueRequest
 from .ppo.checkpoint_manager import PPOCheckpointManager
 from .ppo.network import MASKED_LOGIT, PPOPolicyNetwork
 from .ppo.rollout_batch import PPORolloutBatch
@@ -26,8 +29,9 @@ from .ppo.update_worker import PPOUpdateWorker
 from .prioritized_replay_buffer import PrioritizedReplayBuffer
 from .priority_updater import PriorityUpdater
 from .protocols import (FeederTelemetryProtocol, LearnerTelemetryProtocol,
-                        OptionEnvironmentProtocol, ReplayBufferProtocol,
-                        ReplayTelemetryProtocol, RowCodecProtocol, SnapshotStoreProtocol)
+                        LearningOptionEnvironmentProtocol, OptionEnvironmentProtocol,
+                        PolicyProtocol, ReplayBufferProtocol, ReplayTelemetryProtocol,
+                        RowCodecProtocol, SnapshotStoreProtocol)
 from .q_net_request import QNetRequest
 from .q_network_worker import QNetworkWorker
 from .q_target_worker import QTargetWorker
@@ -49,9 +53,11 @@ __all__ = [
     "ColumnStore", "CriticStep", "DDPGLearner", "DenseCodec", "DQNBatch", "DQNLearner", "DrawEvent",
     "EvalConfig", "EvalStore", "EvalTask", "FeederTelemetryProtocol", "FrozenPolicy",
     "GradientExchange",
-    "LatestRequest", "LearnerTelemetryProtocol", "MASKED_LOGIT",
-    "OptionEnvironmentProtocol", "OptionReturn", "OptionRunner",
-    "OverwriteEvent", "PPOCheckpointManager", "PPOPolicyNetwork", "PPORolloutBatch",
+    "LatestRequest", "LearnerTelemetryProtocol", "LearningOptionEnvironmentProtocol",
+    "LivePolicy", "MASKED_LOGIT",
+    "OptionEnvironmentProtocol", "OptionReturn", "OptionRunner", "OptionTransitions",
+    "OverwriteEvent", "ParentValueRequest", "PolicyProtocol",
+    "PPOCheckpointManager", "PPOPolicyNetwork", "PPORolloutBatch",
     "PPOTrainer", "PPOUpdateWorker", "PrioritizedReplayBuffer", "PriorityUpdater", "QNetRequest",
     "QNetworkWorker", "QTargetWorker", "ReplayBufferProtocol", "ReplayReader",
     "ReplayTelemetryProtocol", "ReplayWriter", "RowCodecProtocol", "RowSampler", "ScoreTask", "SelectTask",

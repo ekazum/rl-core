@@ -1,4 +1,8 @@
-"""Tests of ``DQNLearner``'s target: the next-action mask and the discounting."""
+"""Tests of ``DQNLearner``'s target: the next-action mask and the discounting.
+
+Also the two hooks a learner of several agents uses: ``STOPS_AT_MAX_UPDATES``
+and ``QTargetWorker._values``.
+"""
 
 import queue
 import threading
@@ -8,9 +12,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
+from ai_runtime.thread_stages import SHUTDOWN_SENTINEL
 from torch import nn
 
-from rl_core import DQNBatch, DQNLearner
+from rl_core import DQNBatch, DQNLearner, QTargetWorker
 
 GAMMA = 0.9
 ONLINE = [1.0, 5.0, 3.0]
@@ -90,3 +95,63 @@ def test_discounted_rewards_are_not_discounted_again() -> None:
 def test_both_targets_agree_on_one_tick() -> None:
     assert target_of(1.0, duration=1.0, discounted=True) == pytest.approx(
         target_of(1.0, duration=1.0))
+
+
+class LearnsOn(DQNLearner):
+    """A learner of several, which another stops."""
+
+    STOPS_AT_MAX_UPDATES = False
+
+
+def updates_done(learner_class: type[DQNLearner], batches_given: int) -> int:
+    """Updates a learner with ``max_updates=2`` makes from ``batches_given`` batches, then a sentinel."""
+    q_online = network(ONLINE)
+    batches: queue.Queue = queue.Queue()
+
+    def answer(_raw: object, future: Future) -> SimpleNamespace:
+        future.set_result(network(TARGET)(torch.zeros(1, 2)).detach())
+        return SimpleNamespace()
+
+    def prepare(_raw: object) -> DQNBatch:
+        return DQNBatch(
+            states=torch.zeros(1, 2), next_states=torch.zeros(1, 2),
+            actions=torch.tensor([0]), rewards=torch.tensor([1.0]),
+            dones=torch.tensor([False]), is_weights=torch.ones(1), indices=np.array([0]))
+
+    learner = learner_class(
+        q_online, torch.optim.SGD(q_online.parameters(), lr=0.0), batches, queue.Queue(),
+        queue.Queue(), None, Counter(), threading.Lock(), threading.Event(),
+        prepare=prepare, make_target_request=answer, gamma=GAMMA, lr_init=1e-3, lr_min=1e-4,
+        lr_schedule="linear", max_updates=2, target_sync_every=1000)
+    for _ in range(batches_given):
+        batches.put("batch")
+    batches.put(SHUTDOWN_SENTINEL)
+    learner.run()
+    return learner.updates
+
+
+def test_a_learner_stops_at_max_updates() -> None:
+    assert updates_done(DQNLearner, 4) == 2
+
+
+def test_a_learner_of_several_learns_on_past_max_updates() -> None:
+    assert updates_done(LearnsOn, 4) == 4
+
+
+class Doubled(QTargetWorker):
+    """Changes every value it serves, through the ``_values`` hook."""
+
+    def _values(self, request) -> torch.Tensor:
+        return 2.0 * super()._values(request)
+
+
+@pytest.mark.parametrize(("worker_class", "scale"), [(QTargetWorker, 1.0), (Doubled, 2.0)])
+def test_a_target_worker_serves_its_values(worker_class: type[QTargetWorker],
+                                           scale: float) -> None:
+    requests: queue.Queue = queue.Queue()
+    worker = worker_class(network(TARGET), requests, torch.device("cpu"), threading.Event())
+    response: Future = Future()
+    requests.put(SimpleNamespace(inputs=torch.zeros(1, 2), response=response))
+    requests.put(SHUTDOWN_SENTINEL)
+    worker.run()
+    assert response.result(timeout=1).tolist() == [[scale * v for v in TARGET]]
