@@ -46,13 +46,13 @@ Reinforcement learning parts for threaded training pipelines, built on
 ## Install
 
 ```bash
-pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.15.0"
+pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.16.0"
 ```
 
 ## Examples
 
 ```bash
-pip install "rl-core[examples] @ git+https://github.com/ekazum/rl-core.git@v0.15.0"
+pip install "rl-core[examples] @ git+https://github.com/ekazum/rl-core.git@v0.16.0"
 python examples/cartpole_ppo/train.py
 python examples/cartpole_dqn/train.py
 ```

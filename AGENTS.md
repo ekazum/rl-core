@@ -4,7 +4,7 @@ rl-core gives the threads and data types of a reinforcement learning training pi
 writing its environment loop and the few objects named in the protocols below, then wiring rl-core's parts with
 queues and one shared `threading.Event`.
 
-Install: `pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.15.0"` (pulls `ai-runtime` 0.4.2 with its
+Install: `pip install "rl-core @ git+https://github.com/ekazum/rl-core.git@v0.16.0"` (pulls `ai-runtime` 0.4.2 with its
 config extra, numpy, torch). Everything below is importable from the top level: `from rl_core import ...`.
 
 ## What rl-core provides, what the project writes
@@ -89,6 +89,7 @@ DQNLearner(q_online, optimizer, batch_queue, target_queue, priority_queue, write
            max_updates=0,         # 0 = no cap
            target_sync_every, checkpoint_every=0, min_checkpoint_update=0, latest_every=0,
            push_per_update_ratio=0.0, layout_dims=None, state_builder=None,
+           target_future=None,    # (queued item) -> its target Future already in flight, or None to request it
            release=None,          # (queued item) -> None, after every batch
            clip_next_q=None,      # (B,) target values -> bounded values
            on_step=None,          # (dict: update, loss, td_error, q_values, q_taken, target, next_q_value, dones, lr)
@@ -322,6 +323,10 @@ Prioritized replay with a value network, actors and checkpoints:
   taken under the learner's lock.
 - `DQNLearner` calls `make_target_request` before `prepare`, so the target thread works while the learner prepares
   and runs its own forwards. `release` runs after every batch, also when the step raised.
+- When one target takes longer than the learner's own work (a target worker that asks another, as a learning
+  option's hand-back does), send each request as the batch is built and pass `target_future`: the learner then
+  takes a batch whose target is already computed. A request queued before a `SyncRequest` is answered by the
+  previous target weights.
 - `decode(request)` runs on the target thread; put input preparation there (unpacking, host-to-device copies) so
   the learner's thread does not pay for it.
 - Store a truncated (time-limit) step with `done=False`; only a terminal step ends the bootstrap.

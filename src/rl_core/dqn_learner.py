@@ -10,9 +10,11 @@ sentinel, or ``max_updates`` (0 = no cap), and sets ``shutdown_event`` on exit.
 The project supplies the network, the optimizer and two hooks: ``prepare``
 turns a queued batch into a ``DQNBatch`` on the learner device, and
 ``make_target_request`` builds the ``QTargetWorker`` request for its next
-states. Optional hooks: ``release`` (after every batch, e.g. recycle a pinned
-buffer), ``clip_next_q`` (bound the target values) and ``on_step``
-(diagnostics).
+states. Optional hooks: ``target_future`` (a batch's target already in flight:
+its request was sent ahead, e.g. by the thread that built the batch, so the
+learner does not wait for the target worker from scratch), ``release`` (after
+every batch, e.g. recycle a pinned buffer), ``clip_next_q`` (bound the target
+values) and ``on_step`` (diagnostics).
 
 Step::
 
@@ -92,6 +94,7 @@ class DQNLearner:
         push_per_update_ratio: float = 0.0,
         layout_dims: dict | None = None,
         state_builder: Callable[[], Any] | None = None,
+        target_future: Callable[[Any], Future | None] | None = None,
         release: Callable[[Any], None] | None = None,
         clip_next_q: Callable[[torch.Tensor], torch.Tensor] | None = None,
         on_step: Callable[[dict], None] | None = None,
@@ -103,8 +106,12 @@ class DQNLearner:
         ``"linear"`` (``lr_init`` → ``lr_min`` over ``max_updates``), floored at
         ``lr_min``. ``checkpoint_every`` / ``latest_every`` of 0, or no
         ``write_queue``, turn snapshots / latest checkpoints off; ``state_builder``
-        assembles the latest-checkpoint state. ``rewards_discounted``: a reward
-        is already discounted over its own duration (``OptionReturn.discounted``).
+        assembles the latest-checkpoint state. ``target_future``: the queued
+        item's target values already requested (a ``Future`` of ``(B, A)``), or
+        ``None`` for the learner to send ``make_target_request`` itself. A request
+        sent ahead may be answered by the target network before the next sync.
+        ``rewards_discounted``: a reward is already discounted over its own
+        duration (``OptionReturn.discounted``).
         """
         if lr_schedule not in ("exponential", "linear"):
             raise ValueError(f"lr_schedule must be exponential or linear; got {lr_schedule!r}")
@@ -136,6 +143,7 @@ class DQNLearner:
         self._push_per_update_ratio = float(push_per_update_ratio)
         self._layout_dims = dict(layout_dims or {})
         self._state_builder = state_builder
+        self._target_future = target_future
         self._release = release
         self._clip_next_q = clip_next_q
         self._on_step = on_step
@@ -198,10 +206,12 @@ class DQNLearner:
         return self.STOPS_AT_MAX_UPDATES and 0 < self._max_updates <= self._update_count
 
     def _step(self, raw) -> None:
-        """One Double DQN update: target request first, online forwards, step."""
+        """One Double DQN update: target request first (unless sent ahead), online forwards, step."""
         # The target thread starts on s' while this thread works below.
-        target_future: Future = Future()
-        self._target_queue.put(self._make_target_request(raw, target_future))
+        target_future = self._target_future(raw) if self._target_future is not None else None
+        if target_future is None:
+            target_future = Future()
+            self._target_queue.put(self._make_target_request(raw, target_future))
 
         b = self._prepare(raw)
         logger.debug("learner step: prepared")
